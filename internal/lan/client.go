@@ -25,15 +25,20 @@ type Client struct {
 }
 
 func (c *Client) get(ctx context.Context, path, file, rng string) (*http.Response, error) {
+	q := url.Values{}
+	if file != "" {
+		q.Set("path", file)
+	}
+	return c.do(ctx, http.MethodGet, path, q, rng)
+}
+
+func (c *Client) do(ctx context.Context, method, path string, q url.Values, rng string) (*http.Response, error) {
 	host := c.Host
 	if _, _, err := net.SplitHostPort(host); err != nil {
 		host = net.JoinHostPort(host, fmt.Sprint(Port))
 	}
-	u := url.URL{Scheme: "http", Host: host, Path: path}
-	if file != "" {
-		u.RawQuery = url.Values{"path": {file}}.Encode()
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	u := url.URL{Scheme: "http", Host: host, Path: path, RawQuery: q.Encode()}
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -131,12 +136,44 @@ func (g stallGuard) Close() error {
 }
 
 func (c *Client) Open(ctx context.Context, path string, from, n int64) (io.ReadCloser, error) {
+	return c.stream(ctx, "/v1/file", url.Values{"path": {path}}, from, n)
+}
+
+// Diff, OpenDiff and FetchDiff implement core.Differ. Older servers answer
+// "not found", which simply means no diff.
+func (c *Client) Diff(ctx context.Context, path, from string) (core.DiffInfo, error) {
+	var info core.DiffInfo
+	ctx, cancel := context.WithTimeout(ctx, Idle)
+	defer cancel()
+	res, err := c.do(ctx, http.MethodGet, "/v1/diff", url.Values{"path": {path}, "from": {from}}, "")
+	if err != nil {
+		return info, err
+	}
+	defer res.Body.Close()
+	return info, json.NewDecoder(res.Body).Decode(&info)
+}
+
+func (c *Client) OpenDiff(ctx context.Context, path, from string, offset, n int64) (io.ReadCloser, error) {
+	return c.stream(ctx, "/v1/difffile", url.Values{"path": {path}, "from": {from}}, offset, n)
+}
+
+func (c *Client) FetchDiff(ctx context.Context, path, from string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+	res, err := c.do(ctx, http.MethodPost, "/v1/diff/fetch", url.Values{"path": {path}, "from": {from}}, "")
+	if err != nil {
+		return err
+	}
+	return res.Body.Close()
+}
+
+func (c *Client) stream(ctx context.Context, endpoint string, q url.Values, from, n int64) (io.ReadCloser, error) {
 	if n <= 0 {
 		return io.NopCloser(strings.NewReader("")), nil
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	timer := time.AfterFunc(Idle, cancel)
-	res, err := c.get(ctx, "/v1/file", path, fmt.Sprintf("bytes=%d-%d", from, from+n-1))
+	res, err := c.do(ctx, http.MethodGet, endpoint, q, fmt.Sprintf("bytes=%d-%d", from, from+n-1))
 	timer.Stop()
 	if err == nil && res.StatusCode != http.StatusPartialContent {
 		res.Body.Close()

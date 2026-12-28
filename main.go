@@ -17,6 +17,7 @@ import (
 
 	"github.com/ygasaino1/everpatch/internal/core"
 	"github.com/ygasaino1/everpatch/internal/lan"
+	"github.com/ygasaino1/everpatch/internal/online"
 	"github.com/ygasaino1/everpatch/internal/selfupdate"
 )
 
@@ -181,6 +182,19 @@ func pull() string {
 			if gameRunning() {
 				notice(red+"The game or launcher is running", "Close it, then accept again.")
 				continue
+			}
+			plan.AllowFetch = false
+			if n := plan.Fetches(); n > 0 {
+				section = "LAN update · Missing diff"
+				// Chunking is listed first, so that Enter never spends data.
+				i, k := choose([]string{" The other PC has no copy of the official diff."},
+					[]row{item("c", "Chunks", "compare files over the LAN, uses no internet data"),
+						item("f", "Fetch", "the other PC downloads "+size(n)+" of internet data")},
+					"Enter select · Backspace back", 0, "back")
+				if k != "enter" {
+					continue
+				}
+				plan.AllowFetch = i == 1
 			}
 			started := time.Now()
 			section = "LAN update · Transfer"
@@ -369,7 +383,7 @@ func serve(dir string) string {
 
 	var mu sync.Mutex
 	var logs []string
-	server := &lan.Server{Root: dir, Code: code, Fail: func(m string) { logError("Serve", m) }, Log: func(m string) {
+	server := &lan.Server{Root: dir, Code: code, Diffs: online.Store{Game: dir, Server: online.Official()}, Fail: func(m string) { logError("Serve", m) }, Log: func(m string) {
 		mu.Lock()
 		defer mu.Unlock()
 		logs = append(logs, time.Now().Format("15:04:05 ")+m)
@@ -570,6 +584,9 @@ func scan(client *lan.Client, target string, repair bool) (*core.Plan, error) {
 			t = tick{n, total, path}
 			mu.Unlock()
 		})
+		if err == nil {
+			p.FindDiffs(ctx)
+		}
 		plan = p
 		done <- err
 	}()
@@ -605,7 +622,14 @@ func report(p *core.Plan) string {
 		for _, c := range p.Changes {
 			if c.Kind == kind {
 				color, sign := [3]string{green, yellow, red}[kind], [3]string{"+", "~", "-"}[kind]
-				rows = append(rows, row{text: fmt.Sprintf("%s %10s  %s", sign, size(c.Entry.Size), fit(c.Path, frameWidth()-17)), color: color})
+				how := ""
+				switch {
+				case c.Diff != nil && c.Diff.Cached:
+					how = "diff " + size(c.Diff.Size)
+				case c.Diff != nil:
+					how = "diff? " + size(c.Diff.Size)
+				}
+				rows = append(rows, row{text: fmt.Sprintf("%s %10s  %-14s %s", sign, size(c.Entry.Size), how, fit(c.Path, frameWidth()-32)), color: color})
 			}
 		}
 	}
@@ -615,6 +639,9 @@ func report(p *core.Plan) string {
 			len(p.Source.Files)-count[0]-count[1])),
 		field("To update", bold+size(download)+reset+" (large files fetch only what differs)"),
 		field("Space needed", size(peak))}
+	if n := p.Fetches(); n > 0 {
+		header = append(header, field("Diff?", "not on the other PC; you will be asked before it uses "+size(n)))
+	}
 	free, known := freeSpace(p.Target)
 	// Partial downloads already on disk are counted in free space, so this errs on the safe side.
 	short := known && free < peak+256<<20

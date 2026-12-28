@@ -19,7 +19,7 @@ has **not** been analyzed.
 | `schema` 1, `clientBuild` 12340, `realm` `Everglow` | `internal/online/manifest.go` (`parse`) |
 | `files[]`: `path`, `size`, `sha256`, `kind`, `deltas[]` (`fromSha256`, `fromSize`, `sha256`, `size`) | `internal/online/manifest.go` |
 | `retiredArchives[]`, `retiredDocumentation[]`: `path`, `versions[]` | `internal/online/update.go` |
-| Diff format `EGD1` | `internal/online/egd.go` |
+| Diff format `EGD1` | `internal/core/egd.go` |
 | `hashes.json`: `{path: {size, ticks, sha256}}`, ticks = .NET UTC ticks of the modification time | `internal/core/manifest.go` |
 | `installed.json`: `{version, completedAt}` | `internal/online/update.go`, checked in `internal/core/manifest.go` |
 | `transaction.json` exists while a launcher update is unfinished | `internal/online/update.go`, `internal/core/manifest.go` |
@@ -37,7 +37,7 @@ Start from the owner's `everglow-sync.log` (beside the `.exe`).
 | "signature is invalid" | key rotated, or tampering | `internal/online/manifest.go` | Never bypass. Compare with a new launcher (below) |
 | "unsupported release format" | the named field changed | `internal/online/manifest.go` | Read the new payload before widening the check |
 | "cannot read the release list" | envelope or JSON types changed | `internal/online/manifest.go` | Inspect the raw response |
-| "rebuilding failed" | new diff format, or changed local file | `internal/online/egd.go` | The message gives the reason |
+| "rebuilding failed" | new diff format, or changed local file | `internal/core/egd.go` | The message gives the reason |
 | "is not in the expected format" | `hashes.json` or `installed.json` changed | `internal/core/manifest.go` | Compare with files a new launcher writes, then update reading and writing together |
 | "GET %s: %s" (shown with the URL and status) | paths or host moved | `internal/online/download.go` | Check the strings in a new launcher |
 

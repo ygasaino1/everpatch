@@ -26,6 +26,8 @@ type Change struct {
 	Path    string
 	Entry   Entry // HEAD entry; for Delete only Size is set
 	OldSize int64
+	Diff    *DiffInfo // a publisher diff offered by the source
+	From    string    // the version Diff starts from
 }
 
 type Plan struct {
@@ -34,6 +36,8 @@ type Plan struct {
 	Local   Manifest // target's manifest, nil if unusable
 	Repair  bool
 	Changes []Change // deletes first
+	// AllowFetch lets the source spend internet data on missing diffs.
+	AllowFetch bool
 }
 
 // HasManifest reports whether Sync mode is possible for target.

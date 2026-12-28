@@ -286,14 +286,14 @@ func Apply(ctx context.Context, p *Plan, report func(Progress)) error {
 		from := blobPath(p.Game, b)
 		if c.Delta != nil {
 			tmp := full(p.Game, Dir+"/rebuild/"+c.File.SHA256+".tmp")
-			sum, err := rebuild(ctx, dst, from, tmp, c.File.Size, func(n int64) { step(n, "rebuilding") })
+			sum, err := core.Rebuild(ctx, dst, from, tmp, c.File.Size, func(n int64) { step(n, "rebuilding") })
 			if err == nil && sum != c.File.SHA256 {
 				err = fmt.Errorf("%w: the result has SHA-256 %.16s, expected %.16s; the old file may differ from what was recorded",
-					errBadDelta, sum, c.File.SHA256)
+					core.ErrBadDiff, sum, c.File.SHA256)
 			}
 			if err != nil {
 				_ = os.Remove(tmp)
-				if errors.Is(err, errBadDelta) {
+				if errors.Is(err, core.ErrBadDiff) {
 					// The old file is not what hashes.json said. Forget the
 					// entry so the next check hashes it and offers the full file.
 					delete(p.Hashes, c.Path)
@@ -341,6 +341,7 @@ func Apply(ctx context.Context, p *Plan, report func(Progress)) error {
 		return err
 	}
 	_ = os.Remove(full(p.Game, core.Incomplete))
+	keepApplied(p)
 	_ = os.RemoveAll(full(p.Game, Dir+"/rebuild"))
 	return os.RemoveAll(full(p.Game, Dir+"/downloads"))
 }

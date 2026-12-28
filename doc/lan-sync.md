@@ -12,7 +12,10 @@ delayed. Only paths listed in PC1's `hashes.json` are served.
 | `/v1/state` | `hashes.json` and `installed.json` |
 | `/v1/file?path=` | the file; byte ranges supported |
 | `/v1/chunks?path=` | chunk list, indexing on demand |
-| `/v1/status` | `delta_min_mb` and indexing progress |
+| `/v1/status` | `delta_min_mb`, indexing and fetch progress |
+| `/v1/diff?path=&from=` | a publisher diff to the current file: hash, size, cached |
+| `/v1/difffile?path=&from=` | the cached diff; byte ranges supported |
+| `POST /v1/diff/fetch?path=&from=` | downloads the diff from the official server |
 
 Discovery is a UDP broadcast on the same port. Traffic is **not encrypted**.
 
@@ -23,6 +26,13 @@ Discovery is a UDP broadcast on the same port. Traffic is **not encrypted**.
 - Delete only files listed in PC2's previous manifest and absent from PC1's.
   Compare paths case-insensitively.
 - PC1's manifest must be unchanged between scan and finish.
+
+## Publisher diffs
+
+PC1 keeps the diffs of its online updates in `.everglow-sync/online/diffs/` and drops those that no longer lead to a current
+file. PC2 prefers a cached diff. If PC1 only could fetch it, PC2 asks first and
+defaults to chunks. Any failure falls back to chunks or a full copy. Diffs are
+looked up in PC1's signed release list, and the rebuilt file is verified.
 
 ## Delta transfer
 

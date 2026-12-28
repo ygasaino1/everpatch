@@ -85,14 +85,31 @@ func Apply(ctx context.Context, p *Plan, report func(Progress)) error {
 				}
 				return counted{r, count}, nil
 			}
-			open, list := delta(ctx, p, c, local, pr, report, count)
-			if open == nil {
-				open = plain
+			var list []Chunk
+			var err error
+			rebuilt := false
+			if c.Diff != nil && (c.Diff.Cached || p.AllowFetch) {
+				derr := applyDiff(ctx, p, c, stage, part, pr, report, count)
+				rebuilt = derr == nil
+				if !rebuilt {
+					if ctx.Err() != nil {
+						return ctx.Err()
+					}
+					pr.Status = fmt.Sprintf("diff not used (%v); comparing chunks instead", derr)
+					report(pr)
+				}
 			}
-			err := download(ctx, open, part, c.Entry, pr, report)
-			if errors.Is(err, errMismatch) { // one clean retry, without reusing old data
-				list = nil
-				err = download(ctx, plain, part, c.Entry, pr, report)
+			if !rebuilt {
+				var open opener
+				open, list = delta(ctx, p, c, local, pr, report, count)
+				if open == nil {
+					open = plain
+				}
+				err = download(ctx, open, part, c.Entry, pr, report)
+				if errors.Is(err, errMismatch) { // one clean retry, without reusing old data
+					list = nil
+					err = download(ctx, plain, part, c.Entry, pr, report)
+				}
 			}
 			if err != nil {
 				return fmt.Errorf("%s: %w", c.Path, err)
@@ -154,22 +171,25 @@ func (c counted) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// chunkList asks for a file's chunk list, showing what the source is doing
-// while it waits.
-func chunkList(ctx context.Context, r Remote, path string, pr Progress, report func(Progress)) ([]Chunk, error) {
-	var list []Chunk
-	var err error
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
+// chunkList asks for a file's chunk list.
+func chunkList(ctx context.Context, r Remote, path string, pr Progress, report func(Progress)) (list []Chunk, err error) {
+	err = waitBusy(ctx, r, pr, report, func() (err error) {
 		list, err = r.Chunks(ctx, path)
-	}()
+		return err
+	})
+	return list, err
+}
+
+// waitBusy runs a slow request, showing what the source is doing meanwhile.
+func waitBusy(ctx context.Context, r Remote, pr Progress, report func(Progress), request func() error) error {
+	result := make(chan error, 1)
+	go func() { result <- request() }()
 	clock := time.NewTicker(time.Second)
 	defer clock.Stop()
 	for {
 		select {
-		case <-done:
-			return list, err
+		case err := <-result:
+			return err
 		case <-clock.C:
 			if b, ok := r.(Reporter); ok {
 				if text := b.Busy(ctx); text != "" {

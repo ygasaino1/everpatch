@@ -1,4 +1,4 @@
-package online
+package core
 
 import (
 	"bufio"
@@ -12,25 +12,14 @@ import (
 	"os"
 )
 
-var errBadDelta = errors.New("invalid update diff")
+// ErrBadDiff means a diff could not produce the expected file.
+var ErrBadDiff = errors.New("invalid update diff")
 
-type cancelReader struct {
-	ctx context.Context
-	r   io.Reader
-}
-
-func (c cancelReader) Read(p []byte) (int, error) {
-	if err := c.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return c.r.Read(p)
-}
-
-// rebuild applies an EGD1 diff to old and writes the result to out, returning
+// Rebuild applies an EGD1 diff to old and writes the result to out, returning
 // its SHA-256. The format is "EGD1", the new size, then spans until that size
 // is reached: an operation byte, a length, and either an offset in the old file
 // (0, copy) or the literal bytes (1). Integers are little-endian int64.
-func rebuild(ctx context.Context, old, diff, out string, size int64, tick func(int64)) (string, error) {
+func Rebuild(ctx context.Context, old, diff, out string, size int64, tick func(int64)) (string, error) {
 	src, err := os.Open(old)
 	if err != nil {
 		return "", err
@@ -47,7 +36,7 @@ func rebuild(ctx context.Context, old, diff, out string, size int64, tick func(i
 	defer d.Close()
 	r := bufio.NewReaderSize(d, 1<<20)
 	bad := func(format string, a ...any) (string, error) {
-		return "", fmt.Errorf("%w: "+format, append([]any{errBadDelta}, a...)...)
+		return "", fmt.Errorf("%w: "+format, append([]any{ErrBadDiff}, a...)...)
 	}
 	var head [12]byte
 	if _, err := io.ReadFull(r, head[:]); err != nil {
@@ -92,7 +81,7 @@ func rebuild(ctx context.Context, old, diff, out string, size int64, tick func(i
 			return bad("unknown operation %d at output byte %d", op, done)
 		}
 		for left := n; left > 0; {
-			m, err := io.ReadFull(cancelReader{ctx, from}, buf[:min(left, int64(len(buf)))])
+			m, err := io.ReadFull(ctxReader{ctx, from}, buf[:min(left, int64(len(buf)))])
 			if err != nil {
 				if ctx.Err() != nil {
 					return "", ctx.Err()

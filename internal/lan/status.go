@@ -9,6 +9,7 @@ import (
 // Status is what a server reports about itself.
 type Status struct {
 	DeltaMin int64  `json:"delta_min"`
+	Fetching string `json:"fetching,omitempty"`
 	File     string `json:"file"` // being indexed now, empty when idle
 	Done     int64  `json:"done"`
 	Size     int64  `json:"size"`
@@ -21,6 +22,9 @@ type Status struct {
 
 // Text describes the indexing in one line.
 func (s Status) Text() string {
+	if s.Fetching != "" {
+		return s.Fetching
+	}
 	if s.File == "" {
 		return ""
 	}

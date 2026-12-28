@@ -42,10 +42,25 @@ type Server struct {
 	Code string
 	Log  func(string)
 	Fail func(string) // optional: also receives errors
+	// Diffs, if set, offers publisher diffs.
+	Diffs Diffs
 
 	index sync.Mutex // one file is chunked at a time
 	guess sync.Mutex // slows down code guessing
 	track tracker
+
+	fetching, fetchMu sync.Mutex
+	fetch             string // progress of a diff download
+}
+
+// Diffs supplies publisher diffs for the shared folder.
+type Diffs interface {
+	// Lookup finds a diff from version from to the current file e.
+	Lookup(path string, e core.Entry, from string) (core.DiffInfo, bool)
+	// File returns the cached diff's location.
+	File(info core.DiffInfo, e core.Entry, from string) string
+	// Fetch downloads the diff from the official server.
+	Fetch(ctx context.Context, path string, e core.Entry, from string, progress func(done, size int64)) error
 }
 
 // LoadCode returns the folder's pairing code, creating it on first use.
@@ -69,6 +84,9 @@ func LoadCode(root string) (string, error) {
 func (s *Server) Status() Status {
 	st := s.track.status()
 	st.DeltaMin = core.DeltaMin
+	s.fetchMu.Lock()
+	st.Fetching = s.fetch
+	s.fetchMu.Unlock()
 	return st
 }
 
@@ -140,7 +158,10 @@ func (s *Server) Handler() http.Handler {
 			http.Error(w, "wrong pairing code", http.StatusUnauthorized)
 			return
 		}
-		if r.Method != http.MethodGet {
+		// The one request that is not a read: it spends internet data, and only
+		// writes a verified diff into our own cache.
+		fetch := r.Method == http.MethodPost && r.URL.Path == "/v1/diff/fetch"
+		if r.Method != http.MethodGet && !fetch {
 			http.Error(w, "read only", http.StatusMethodNotAllowed)
 			return
 		}
@@ -166,6 +187,8 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		switch r.URL.Path {
+		case "/v1/diff", "/v1/difffile", "/v1/diff/fetch":
+			s.diff(w, r, path, e)
 		case "/v1/chunks":
 			list, err := s.chunks(r.Context(), path, e)
 			if err != nil {
@@ -206,4 +229,61 @@ func Answer(ctx context.Context) error {
 			c.WriteTo([]byte(reply+name), from)
 		}
 	}
+}
+
+func (s *Server) diff(w http.ResponseWriter, r *http.Request, path string, e core.Entry) {
+	from := r.URL.Query().Get("from")
+	if s.Diffs == nil {
+		http.NotFound(w, r)
+		return
+	}
+	info, ok := s.Diffs.Lookup(path, e, from)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	switch r.URL.Path {
+	case "/v1/diff":
+		json.NewEncoder(w).Encode(info)
+	case "/v1/difffile":
+		if !info.Cached {
+			http.NotFound(w, r)
+			return
+		}
+		f, err := os.Open(s.Diffs.File(info, e, from))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		defer f.Close()
+		w.Header().Set("Content-Type", "application/octet-stream")
+		http.ServeContent(w, r, "", time.Time{}, f)
+	default:
+		if r.Method != http.MethodPost {
+			http.Error(w, "use POST", http.StatusMethodNotAllowed)
+			return
+		}
+		s.fetching.Lock()
+		defer s.fetching.Unlock()
+		s.Log(fmt.Sprintf("fetching a %.1f MB diff for %s from the internet", float64(info.Size)/(1<<20), path))
+		err := s.Diffs.Fetch(r.Context(), path, e, from, func(done, size int64) {
+			s.setFetch(fmt.Sprintf("fetching the diff from the internet %d%%", done*100/max(size, 1)))
+		})
+		s.setFetch("")
+		if err != nil {
+			s.Log("diff fetch failed: " + err.Error())
+			if s.Fail != nil {
+				s.Fail("diff fetch: " + err.Error())
+			}
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		s.Log("diff cached")
+	}
+}
+
+func (s *Server) setFetch(text string) {
+	s.fetchMu.Lock()
+	defer s.fetchMu.Unlock()
+	s.fetch = text
 }

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/ygasaino1/everpatch/internal/core"
+	"github.com/ygasaino1/everpatch/internal/lan"
 )
 
 func sum(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
@@ -263,5 +264,60 @@ func TestUnknownLauncherStateStops(t *testing.T) {
 		if got, _ := os.ReadFile(full(game, core.StateDir+"/"+name)); string(got) != body {
 			t.Fatal("changed")
 		}
+	}
+}
+
+// PC1 updates online; PC2, one version behind, updates from it over the LAN.
+func TestDiffSharedOverLAN(t *testing.T) {
+	s, f, pc1, want := setup(t)
+	old, _ := os.ReadFile(full(pc1, "Data/patch.MPQ"))
+	if err := Apply(context.Background(), plan(t, s, pc1), func(Progress) {}); err != nil {
+		t.Fatal(err)
+	}
+	store := Store{pc1, s}
+	web := httptest.NewServer((&lan.Server{Root: pc1, Code: "1", Log: func(string) {}, Diffs: store}).Handler())
+	defer web.Close()
+	sync := func(allowFetch bool) (cached bool, fetched int64) {
+		pc2 := t.TempDir()
+		write(t, pc2, "Data/patch.MPQ", old)
+		m, _ := json.Marshal(core.Manifest{"Data/patch.MPQ": {Size: int64(len(old)), SHA256: sum(old)}})
+		write(t, pc2, core.StateDir+"/hashes.json", m)
+		ctx := context.Background()
+		src, err := core.Fetch(ctx, &lan.Client{Host: strings.TrimPrefix(web.URL, "http://"), Code: "1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := core.Scan(ctx, src, pc2, false, func(int, int, string) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.FindDiffs(ctx)
+		for _, c := range p.Changes {
+			if c.Diff != nil {
+				cached = c.Diff.Cached
+			}
+		}
+		p.AllowFetch = allowFetch
+		if err := core.Apply(ctx, p, func(pr core.Progress) { fetched = pr.Fetched }); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(full(pc2, "Data/patch.MPQ")); !bytes.Equal(got, want["Data/patch.MPQ"]) {
+			t.Fatal("wrong content")
+		}
+		return cached, fetched
+	}
+	// Only the diff and the other two new files cross the LAN.
+	others := int64(2 * len(want["Data/new.MPQ"]))
+	before := len(f.ranges)
+	if cached, n := sync(false); !cached || n-others > 1000 || len(f.ranges) != before {
+		t.Fatal("cached diff not used", cached, n, f.ranges[before:])
+	}
+	// Without the cached copy: no internet use unless allowed.
+	os.RemoveAll(full(pc1, diffDir))
+	if cached, n := sync(false); cached || n-others < 1<<20 || len(f.ranges) != before {
+		t.Fatal("fetched without permission", cached, n)
+	}
+	if _, n := sync(true); n-others > 1000 || len(f.ranges) != before+1 {
+		t.Fatal("fetch failed", n, f.ranges[before:])
 	}
 }

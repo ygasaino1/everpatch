@@ -21,6 +21,10 @@ internet data as possible. Download `everglow-sync.exe` from **Releases**.
 Traffic is not encrypted; use it only on a network you trust. Changed files of
 64 MB or more fetch only the parts that differ.
 
+If PC1 updated online with this app, it keeps the official diffs and PC2 uses
+them. If a suitable diff exists only on the server, PC2 asks before PC1 spends
+internet data on it; the default is to compare chunks, which costs none.
+
 ## Online update (experimental)
 
 An unofficial client; check the server's rules before relying on it. Press `O`,
