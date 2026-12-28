@@ -11,9 +11,9 @@
 | `config.go` | `everglow-sync.config` |
 | `console_windows.go` | Console modes, disk space, sleep, process check |
 | `console_other.go` | Stubs for building and testing on Linux |
-| `internal/core/` | Manifest, scan and apply for LAN sync; chunking; path safety |
+| `internal/core/` | Manifest, scan and apply for LAN sync; chunking; `EGD1`; path safety |
 | `internal/lan/` | HTTP server and client, pairing code, discovery, status |
-| `internal/online/` | Official server: signed release list, downloads, `EGD1` |
+| `internal/online/` | Official server: signed release list, downloads, kept diffs |
 | `assets/`, `rsrc_windows_amd64.syso` | Icon and file properties |
 | `tools/check_launcher.py` | Checks a new launcher against our assumptions |
 

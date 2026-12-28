@@ -14,7 +14,7 @@ Server: `https://updates.everglow-wow.com` (unofficial client).
 3. Report files and download size. Nothing changes until the user accepts.
 4. Download **everything** into `online/downloads/`, resuming partials.
 5. Per file: rebuild or take the download, verify, rename, update `hashes.json`.
-6. Write `installed.json`, remove `incomplete` and the downloads.
+6. Write `installed.json`, remove `incomplete`, keep used diffs for LAN sync (`online/diffs/`, see `lan-sync.md`) and remove the other downloads.
 
 ## Decisions
 
